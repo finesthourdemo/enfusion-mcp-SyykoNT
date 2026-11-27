@@ -108,6 +108,26 @@ export function loadConfig(): Config {
     if (!isNaN(port) && port > 0 && port < 65536) {
       config.workbenchPort = port;
     }
+  } else {
+    // LOCAL PATCH (wb-launch): per-project port. Look for a ".wb-port" file (just a number)
+    // in the MCP's cwd (= the Claude Code project folder) and its parents.
+    let dir = process.cwd();
+    for (let i = 0; i < 12; i++) {
+      const f = join(dir, ".wb-port");
+      try {
+        if (existsSync(f)) {
+          const port = parseInt(readFileSync(f, "utf-8").trim(), 10);
+          if (!isNaN(port) && port > 0 && port < 65536) {
+            config.workbenchPort = port;
+            logger.info(`Workbench port ${port} from ${f}`);
+          }
+          break;
+        }
+      } catch { /* ignore */ }
+      const up = dirname(dir);
+      if (up === dir) break;
+      dir = up;
+    }
   }
   if (process.env.ENFUSION_DEFAULT_MOD) {
     config.defaultMod = process.env.ENFUSION_DEFAULT_MOD;

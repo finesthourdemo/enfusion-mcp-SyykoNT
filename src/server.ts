@@ -22,6 +22,7 @@ import { SearchEngine } from "./index/search-engine.js";
 import { PatternLibrary } from "./patterns/loader.js";
 import { WorkbenchClient } from "./workbench/client.js";
 import { registerWbLaunch } from "./tools/wb-launch.js";
+import { registerWbPublish } from "./tools/wb-publish.js";
 import { registerWbConnect } from "./tools/wb-connect.js";
 import { registerWbDiagnose } from "./tools/wb-diagnose.js";
 import { registerWbReload } from "./tools/wb-reload.js";
@@ -86,6 +87,7 @@ export function registerTools(server: McpServer, config: Config): void {
     config
   );
   registerWbLaunch(server, config, wbClient);
+  registerWbPublish(server, config);
   registerWbConnect(server, wbClient);
   registerWbDiagnose(server, wbClient);
   registerWbReload(server, wbClient);

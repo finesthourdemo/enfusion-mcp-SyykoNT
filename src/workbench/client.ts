@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
 import { encodeRequest, decodeResponse } from "./protocol.js";
 import { logger } from "../utils/logger.js";
+import { describeBlockingDialogs } from "../utils/wb-dialogs.js";
 import { findWorkbenchExe } from "../utils/game-paths.js";
 import type { Config } from "../config.js";
 import { generateGproj } from "../templates/gproj.js";
@@ -98,7 +99,7 @@ export class WorkbenchClient {
 
   constructor(
     private readonly host: string,
-    private readonly port: number,
+    public readonly port: number,
     private readonly config?: Config,
     private readonly clientId: string = DEFAULT_CLIENT_ID
   ) {}
@@ -118,6 +119,23 @@ export class WorkbenchClient {
       if (err instanceof WorkbenchError) {
         if (err.code === "CONNECTION_REFUSED" || err.code === "TIMEOUT" || err.code === "PROTOCOL_ERROR") {
           this._state = { connected: false, mode: "unknown", lastUpdated: Date.now() };
+        }
+        // LOCAL PATCH (wb-launch): a blocking modal (Missing Addon, crash reporter, error box) is the
+        // usual reason for refused / timed-out calls: report it. And a per-project port (!= 5775) must
+        // never auto-launch: the launched Workbench would take the registry port (5775), not ours.
+        if (err.code === "CONNECTION_REFUSED" || err.code === "TIMEOUT") {
+          const dlg = await describeBlockingDialogs();
+          if (dlg || this.port !== 5775) {
+            throw new WorkbenchError(
+              err.message +
+                (this.port !== 5775
+                  ? ` Per-project port ${this.port}: no auto-launch. Start this project's Workbench with ` +
+                    `powershell -ExecutionPolicy Bypass -File C:\\Users\\benbo\\tools\\wb-launch\\wb-launch.ps1 -Gproj <addon.gproj>.`
+                  : "") +
+                dlg,
+              err.code
+            );
+          }
         }
         if (!options.skipAutoLaunch && this.config) {
           if (err.code === "CONNECTION_REFUSED") {

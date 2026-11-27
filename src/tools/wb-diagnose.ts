@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { WorkbenchClient } from "../workbench/client.js";
+import { describeBlockingDialogs } from "../utils/wb-dialogs.js";
 
 export function registerWbDiagnose(server: McpServer, client: WorkbenchClient): void {
   server.registerTool(
@@ -81,6 +82,12 @@ export function registerWbDiagnose(server: McpServer, client: WorkbenchClient): 
           lines.push("- **Status:** ERROR");
           if (r.netApiError) lines.push(`  - Raw error: \`${r.netApiError}\``);
           break;
+      }
+
+      // --- Blocking dialogs (LOCAL PATCH wb-launch, report only) ---
+      {
+        const dlg = await describeBlockingDialogs();
+        lines.push(dlg ? dlg.trimStart() : "\n### Blocking dialogs\n- none");
       }
 
       // --- Recommendations ---

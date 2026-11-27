@@ -5,6 +5,7 @@ import { existsSync, readdirSync } from "node:fs";
 import type { Config } from "../config.js";
 import type { WorkbenchClient } from "../workbench/client.js";
 import { formatConnectionStatus } from "../workbench/status.js";
+import { describeBlockingDialogs } from "../utils/wb-dialogs.js";
 
 export function registerWbLaunch(
   server: McpServer,
@@ -51,6 +52,22 @@ export function registerWbLaunch(
           };
         }
 
+        // LOCAL PATCH (wb-launch): the port is a registry option read at Workbench start; launching from
+        // here would give the new Workbench 5775. Per-project ports go through the shared launcher.
+        if (client.port !== 5775) {
+          return {
+            content: [
+              {
+                type: "text" as const,
+                text:
+                  `**Launch refused** — this project uses port ${client.port} and nothing answers there. Start its ` +
+                  `Workbench with: powershell -ExecutionPolicy Bypass -File C:\\Users\\benbo\\tools\\wb-launch\\wb-launch.ps1 ` +
+                  `-Gproj ${gprojPath ?? "<addon.gproj>"}` + (await describeBlockingDialogs()),
+              },
+            ],
+            isError: true,
+          };
+        }
         await client.ensureRunning(gprojPath);
 
         const modDir = gprojPath ? dirname(resolve(gprojPath)) : null;
@@ -73,7 +90,7 @@ export function registerWbLaunch(
           content: [
             {
               type: "text" as const,
-              text: `**Launch Failed**\n\n${msg}${formatConnectionStatus(client)}`,
+              text: `**Launch Failed**\n\n${msg}${msg.includes("Blocking Workbench dialogs") ? "" : await describeBlockingDialogs()}${formatConnectionStatus(client)}`,
             },
           ],
           isError: true,

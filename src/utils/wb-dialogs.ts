@@ -15,13 +15,13 @@
 import { spawn } from "node:child_process";
 import { minimalEnv } from "./wb-env.js";
 
-export type SavePromptMode = "save" | "discard" | "leave";
+export type SavePromptMode = "save" | "discard" | "leave" | "detect";
 
 export interface DialogReport {
   title: string;
   text: string;
   buttons: string[];
-  kind: "save_prompt" | "assertion" | "message" | "other";
+  kind: "save_prompt" | "assertion" | "message" | "other" | "reload_prompt" | "crash_reporter" | "missing_addon";
   clicked: string | null;
 }
 
@@ -85,8 +85,9 @@ public class EmcpScan {
         long ck = h.ToInt64();
         if (seen.Contains(ck)) return true;
         seen.Add(ck);
-        PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero); // WM_CLOSE
-        outp.Add("{\\"title\\":\\"" + Esc(Text(h)) + "\\",\\"text\\":\\"\\",\\"buttons\\":[],\\"kind\\":\\"crash_reporter\\",\\"clicked\\":\\"WM_CLOSE\\"}");
+        bool det = mode == "detect";
+        if (!det) PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero); // WM_CLOSE
+        outp.Add("{\\"title\\":\\"" + Esc(Text(h)) + "\\",\\"text\\":\\"\\",\\"buttons\\":[],\\"kind\\":\\"crash_reporter\\",\\"clicked\\":" + (det ? "null" : "\\"WM_CLOSE\\"") + "}");
         return true;
       }
       if (Cls(h) != "#32770" || !IsWorkbench(h)) return true;
@@ -118,6 +119,8 @@ public class EmcpScan {
       } else if (labels.Count == 1 && Find(labels, ids, OKCLOSE) == 0) {
         kind = "message"; pick = 0;
       }
+      if (all.Contains("missing addon") || all.Contains("game addon")) { kind = "missing_addon"; }
+      if (mode == "detect") { pick = -1; } // report only, never click
       long key = h.ToInt64();
       if (pick < 0 && seen.Contains(key)) return true; // already reported an untouched dialog
       seen.Add(key);
@@ -240,4 +243,37 @@ export function formatDialogReports(dialogs: DialogReport[]): string {
       (d.clicked ? `clicked **${d.clicked}**` : "left open")
   );
   return `\n\n**Workbench dialogs**\n${lines.join("\n")}`;
+}
+
+/** LOCAL PATCH (wb-launch): why a dialog blocks the Workbench and what to do. */
+export function dialogHint(d: DialogReport): string {
+  const all = `${d.title} ${d.text}`.toLowerCase();
+  if (d.kind === "missing_addon" || all.includes("58d0fb3206b6f859"))
+    return "base game addon not found: Workbench started with the wrong cwd / no -addonsDir. Close it, relaunch with C:\\Users\\benbo\\tools\\wb-launch\\wb-launch.ps1 (cwd = game folder + -addonsDir).";
+  if (d.kind === "crash_reporter")
+    return "Workbench crashed; the Crash Reporter can hold the NET API port. Close it (never Send), then relaunch.";
+  if (d.kind === "assertion") return "engine assertion (often 'Resources are leaking!' after a hot-reload): harmless, Ignore.";
+  if (d.kind === "save_prompt" || d.kind === "reload_prompt") return "prompt blocks the NET API until answered.";
+  if (all.includes("compil") || all.includes("script"))
+    return "script error box: fix the script errors (Script Editor Errors pane / console.log).";
+  return "modal dialog blocks the Workbench main thread (NET API calls time out until it is closed).";
+}
+
+/**
+ * Report-only scan: never clicks, never closes the crash reporter. Markdown list of the
+ * dialogs Workbench processes currently show, with hints; "" when none.
+ */
+export async function describeBlockingDialogs(): Promise<string> {
+  let dialogs: DialogReport[] = [];
+  try {
+    dialogs = await dismissDialogs("detect", 0);
+  } catch {
+    return "";
+  }
+  if (dialogs.length === 0) return "";
+  const lines = dialogs.map(
+    (d) =>
+      `- [${d.kind}] "${d.title}": ${d.text || "(no text)"} (buttons: ${d.buttons.join(" / ") || "none"})\n  hint: ${dialogHint(d)}`
+  );
+  return `\n\n**Blocking Workbench dialogs detected (left open)**\n${lines.join("\n")}`;
 }
