@@ -12,6 +12,7 @@
 import { Socket } from "node:net";
 import { existsSync, mkdirSync, copyFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
+import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
 import { encodeRequest, decodeResponse } from "./protocol.js";
@@ -581,6 +582,13 @@ export class WorkbenchClient {
     const args: string[] = [];
     if (resolvedGproj) {
       args.push("-gproj", resolvedGproj);
+    }
+    // local patch: without -addonsDir, Workshop dependencies (Documents/My Games/ArmaReforger/addons) are not found,
+    // the project fails to load ("dependency ... can't be added"), Workbench opens empty and the EMCP handlers never load.
+    {
+      const extra = [join(dirname(exePath), "addons"), join(homedir(), "Documents", "My Games", "ArmaReforger", "addons")]
+        .filter((d) => existsSync(d));
+      if (extra.length) args.push("-addonsDir", extra.join(","));
     }
 
     // Use the game install directory as CWD so Workbench finds base game addons

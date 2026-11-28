@@ -18,7 +18,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { spawn, execFile } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Config } from "../config.js";
 import { findWorkbenchExe } from "../utils/game-paths.js";
@@ -449,7 +449,8 @@ export function registerWbPublish(server: McpServer, config: Config): void {
       if (pid) log.push(`Using running Workbench PID ${pid}.`);
       else {
         if (!p.launch) return text("No Workbench open on this gproj (launch=false).");
-        const child = spawn(exe, ["-gproj", gproj], { cwd: config.gamePath, detached: true, stdio: "ignore" });
+        const addonDirs = [join(config.gamePath, "addons"), join(homedir(), "Documents", "My Games", "ArmaReforger", "addons")].filter((d) => existsSync(d));
+        const child = spawn(exe, ["-gproj", gproj, ...(addonDirs.length ? ["-addonsDir", addonDirs.join(",")] : [])], { cwd: config.gamePath, detached: true, stdio: "ignore" });
         child.unref();
         pid = child.pid ?? null;
         if (!pid) return text("Failed to launch Workbench.");
