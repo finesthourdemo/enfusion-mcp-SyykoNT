@@ -108,7 +108,12 @@ public class EmcpScan {
       // "file changed outside the editor, reload?" (scripts edited by Claude): always reload, Benji 2026-11-19
       bool isReload = (all.Contains("reload") || all.Contains("recharg") || all.Contains("changed outside") || all.Contains("modified outside") || all.Contains("modifié en dehors") || all.Contains("modifie en dehors"))
                       && Find(labels, ids, SAVE) >= 0;
-      if (isReload) {
+      // "X.fbx is ambiguous, register as model or animation?" (skinned FBX): FH never imports animations as FBX -> always "as Model", Benji 2026-11-28
+      int asModel = -1;
+      for (int i = 0; i < labels.Count; i++) { if (labels[i].ToLowerInvariant().Replace("&", "").Contains("as model")) asModel = i; }
+      if (asModel >= 0 && all.Contains("ambiguous")) {
+        kind = "fbx_model_or_anim"; pick = asModel;
+      } else if (isReload) {
         kind = "reload_prompt"; pick = Find(labels, ids, SAVE);
       } else if (isSave) {
         kind = "save_prompt";
