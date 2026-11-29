@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import type { WorkbenchClient } from "../workbench/client.js";
 import { formatConnectionStatus } from "../workbench/status.js";
 import { pidForPort, captureWindow } from "../utils/wb-window-capture.js";
-import { WB_LOGS_DIR, findActiveLogDir, fileSize, readFrom, parseScriptDiagnostics, formatDiagnostic } from "../utils/wb-log.js";
+import { findLogDirForPort, fileSize, readFrom, parseScriptDiagnostics, formatDiagnostic } from "../utils/wb-log.js";
 
 const SHOT_DIR = join(tmpdir(), "emcp-shots");
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -51,34 +51,10 @@ async function waitStable(p: string, timeoutMs: number): Promise<boolean> {
   return false;
 }
 
-/**
- * console.log of the Workbench listening on `port`. With several Workbenches
- * open, the newest logs_ folder may belong to another one: match the PID's
- * -gproj against the "CLI Params" line at the top of each recent log.
- */
-function logForPort(port: number): Promise<string | null> {
-  const ps =
-    `$c=Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue|Select-Object -First 1;` +
-    "if($c){(Get-CimInstance Win32_Process -Filter \"ProcessId=$($c.OwningProcess)\").CommandLine}";
-  return new Promise((res) =>
-    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { timeout: 15_000 }, (e, out) => {
-      const fallback = () => { const d = findActiveLogDir(); return d ? join(d, "console.log") : null; };
-      const m = !e && String(out).match(/-gproj\s+(?:"([^"]+)"|(\S+))/i);
-      if (!m) return res(fallback());
-      const gproj = (m[1] ?? m[2]).replace(/\\/g, "/").toLowerCase();
-      try {
-        const dirs = readdirSync(WB_LOGS_DIR).filter((n) => n.startsWith("logs_"))
-          .map((n) => join(WB_LOGS_DIR, n)).sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs).slice(0, 8);
-        for (const d of dirs) {
-          const p = join(d, "console.log");
-          if (!existsSync(p)) continue;
-          const head = readFrom(p, 0).slice(0, 4000).replace(/\\/g, "/").toLowerCase();
-          if (head.includes(gproj)) return res(p);
-        }
-      } catch { /* fall back */ }
-      res(fallback());
-    })
-  );
+/** console.log of the Workbench listening on `port` (see findLogDirForPort). */
+async function logForPort(port: number): Promise<string | null> {
+  const p = await findLogDirForPort(port);
+  return p.dir ? join(p.dir, "console.log") : null;
 }
 
 export async function takeScreenshot(client: WorkbenchClient, maxSide = 1280): Promise<{ png: string; data: string }> {

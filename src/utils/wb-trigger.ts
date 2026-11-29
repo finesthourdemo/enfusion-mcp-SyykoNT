@@ -41,7 +41,7 @@ function pascal(s: string): Buffer {
  *               ete recharge (cas nominal). Ne pas descendre sous ~15s : le reload est
  *               synchrone et prend une dizaine de secondes.
  */
-export function triggerValidateAndReload(waitMs = 20_000): Promise<TriggerResult> {
+export function triggerValidateAndReload(waitMs = 20_000, port = PORT): Promise<TriggerResult> {
   return new Promise((resolve) => {
     const version = Buffer.alloc(4);
     version.writeInt32LE(1, 0);
@@ -65,7 +65,7 @@ export function triggerValidateAndReload(waitMs = 20_000): Promise<TriggerResult
       resolve(r);
     };
 
-    const sock = net.createConnection({ host: HOST, port: PORT }, () => sock.write(req));
+    const sock = net.createConnection({ host: HOST, port }, () => sock.write(req));
 
     // Pas de reponse = le VM a ete recharge pendant l'appel : c'est le cas nominal.
     const timer = setTimeout(

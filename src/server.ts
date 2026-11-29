@@ -101,8 +101,8 @@ export function registerTools(server: McpServer, config: Config): void {
   registerWbConnect(server, wbClient);
   registerWbDiagnose(server, wbClient);
   registerWbReload(server, wbClient);
-  registerWbCompile(server);
-  registerWbConsole(server);
+  registerWbCompile(server, wbClient);
+  registerWbConsole(server, wbClient);
   registerWbEditorTools(server, wbClient);
   registerWbExecuteAction(server, wbClient);
   registerWbEntityTools(server, wbClient);

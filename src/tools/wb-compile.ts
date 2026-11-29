@@ -1,8 +1,10 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import type { WorkbenchClient } from "../workbench/client.js";
 import { join } from "node:path";
 import {
-  findActiveLogDir,
+  findLogDirForPort,
+  logPickNote,
   fileSize,
   readFrom,
   parseScriptDiagnostics,
@@ -56,7 +58,7 @@ function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-export function registerWbCompile(server: McpServer): void {
+export function registerWbCompile(server: McpServer, client: WorkbenchClient): void {
   server.registerTool(
     "wb_compile",
     {
@@ -150,7 +152,8 @@ export function registerWbCompile(server: McpServer): void {
       };
       if (headless === "always") return runHeadless();
 
-      const logDir = findActiveLogDir();
+      const pick = await findLogDirForPort(client.port);
+      const logDir = pick.dir;
       if (!logDir && headless === "auto" && gproj) return runHeadless();
       if (!logDir) {
         return fail(
@@ -193,7 +196,7 @@ export function registerWbCompile(server: McpServer): void {
       // Try the NET API, then fall back to the keyboard, which covers the case where the
       // EnfusionMCP addon is not loaded.
       let triggerNote: string;
-      const viaNet = trigger === "keyboard" ? null : await triggerValidateAndReload();
+      const viaNet = trigger === "keyboard" ? null : await triggerValidateAndReload(undefined, client.port);
 
       if (viaNet && viaNet.result === "sent") {
         triggerNote = `NET API — ${viaNet.detail}`;
@@ -303,7 +306,7 @@ export function registerWbCompile(server: McpServer): void {
           lines.push(`- ${formatDiagnostic(w)}`);
         }
         lines.push(`\n_Log: \`${consolePath}\`_`);
-        return { content: [{ type: "text" as const, text: lines.join("\n") }] };
+        return { content: [{ type: "text" as const, text: lines.join("\n") + logPickNote(pick, client.port) }] };
       }
 
       if (paneErrors.length > 0) {
@@ -354,7 +357,7 @@ export function registerWbCompile(server: McpServer): void {
         );
       }
       lines.push(`\n_Triggered via ${triggerNote}. Log: \`${consolePath}\`_`);
-      return { content: [{ type: "text" as const, text: lines.join("\n") }] };
+      return { content: [{ type: "text" as const, text: lines.join("\n") + logPickNote(pick, client.port) }] };
     }
   );
 }

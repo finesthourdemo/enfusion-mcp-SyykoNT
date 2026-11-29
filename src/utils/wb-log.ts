@@ -13,6 +13,7 @@
 
 import { existsSync, readdirSync, statSync, openSync, readSync, closeSync } from "node:fs";
 import { join } from "node:path";
+import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 
 export const WB_LOGS_DIR = join(
@@ -171,4 +172,68 @@ export function parseScriptDiagnostics(
 export function formatDiagnostic(d: ScriptDiagnostic): string {
   if (d.file) return `\`${d.file}:${d.line}\` — ${d.message}`;
   return d.message;
+}
+
+export interface PortLogDir {
+  dir: string | null;
+  /** How the folder was picked: "port" = matched to the Workbench on that port; "newest" = fallback (may be another session's). */
+  how: "port" | "newest";
+  gproj?: string;
+}
+
+/** logs_YYYY-MM-DD_HH-MM-SS -> epoch ms (local time), or NaN. */
+function logDirTime(name: string): number {
+  const m = name.match(/logs_(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})-(\d{2})/);
+  return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() : NaN;
+}
+
+/**
+ * Log folder of the Workbench listening on `port`, so that each Claude session (one Workbench per
+ * project/port) reads ITS log and not the newest folder of another session. The PID's -gproj is
+ * matched against the "CLI Params" at the top of each recent console.log; when several folders match
+ * (same project opened twice), the one created closest to the process start wins.
+ */
+export function findLogDirForPort(port: number): Promise<PortLogDir> {
+  const ps =
+    `$c=Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue|Select-Object -First 1;` +
+    "if($c){$p=Get-CimInstance Win32_Process -Filter \"ProcessId=$($c.OwningProcess)\";" +
+    "[string]$p.CommandLine;([DateTimeOffset]$p.CreationDate).ToUnixTimeMilliseconds()}";
+  const fallback = (): PortLogDir => ({ dir: findActiveLogDir(), how: "newest" });
+  return new Promise((res) =>
+    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { timeout: 15_000 }, (e, out) => {
+      const lines = String(out ?? "").trim().split(/\r?\n/);
+      const m = !e && lines[0]?.match(/-gproj\s+(?:"([^"]+)"|(\S+))/i);
+      if (!m) return res(fallback());
+      const gprojRaw = m[1] ?? m[2];
+      const gproj = gprojRaw.replace(/\\/g, "/").toLowerCase();
+      const started = parseInt(lines[1] ?? "", 10);
+      try {
+        const cands: { dir: string; t: number }[] = [];
+        const dirs = readdirSync(WB_LOGS_DIR).filter((n) => n.startsWith("logs_"))
+          .map((n) => ({ n, d: join(WB_LOGS_DIR, n), mt: statSync(join(WB_LOGS_DIR, n)).mtimeMs }))
+          .sort((a, b) => b.mt - a.mt).slice(0, 12);
+        for (const { n, d } of dirs) {
+          const p = join(d, "console.log");
+          if (!existsSync(p)) continue;
+          const head = readFrom(p, 0).slice(0, 4000).replace(/\\/g, "/").toLowerCase();
+          if (head.includes(gproj)) cands.push({ dir: d, t: logDirTime(n) });
+        }
+        if (cands.length) {
+          if (Number.isFinite(started) && cands.length > 1) {
+            const dist = (c: { t: number }) => (Number.isFinite(c.t) ? Math.abs(c.t - started) : Infinity);
+            cands.sort((a, b) => dist(a) - dist(b));
+          }
+          return res({ dir: cands[0].dir, how: "port", gproj: gprojRaw });
+        }
+      } catch { /* fall back */ }
+      res(fallback());
+    })
+  );
+}
+
+/** One-line note to append when the log could not be tied to this session's Workbench. */
+export function logPickNote(p: PortLogDir, port: number): string {
+  return p.how === "port"
+    ? ""
+    : `\n\n> Note: no Workbench log matched port ${port}; read the newest logs_ folder instead, which may belong to another session.`;
 }

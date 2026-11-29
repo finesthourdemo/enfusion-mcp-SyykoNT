@@ -2,14 +2,15 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { join } from "node:path";
 import { statSync } from "node:fs";
-import { findActiveLogDir, readFrom, WB_LOGS_DIR } from "../utils/wb-log.js";
+import { findLogDirForPort, logPickNote, readFrom, WB_LOGS_DIR } from "../utils/wb-log.js";
+import type { WorkbenchClient } from "../workbench/client.js";
 
 /** Cap returned text so a 300 KB log never floods the context. */
 const MAX_OUTPUT_CHARS = 60_000;
 
 const LOG_FILES = ["console", "script", "error", "crash"] as const;
 
-export function registerWbConsole(server: McpServer): void {
+export function registerWbConsole(server: McpServer, client: WorkbenchClient): void {
   server.registerTool(
     "wb_console",
     {
@@ -44,7 +45,8 @@ export function registerWbConsole(server: McpServer): void {
       },
     },
     async ({ file, pattern, tailLines, tailBytes }) => {
-      const logDir = findActiveLogDir();
+      const pick = await findLogDirForPort(client.port);
+      const logDir = pick.dir;
       if (!logDir) {
         return {
           content: [
@@ -102,7 +104,7 @@ export function registerWbConsole(server: McpServer): void {
         (total > tailLines ? `, showing last ${tailLines}` : "");
 
       return {
-        content: [{ type: "text" as const, text: `${header}\n\n\`\`\`\n${out}\n\`\`\`` }],
+        content: [{ type: "text" as const, text: `${header}\n\n\`\`\`\n${out}\n\`\`\`` + logPickNote(pick, client.port) }],
       };
     }
   );
