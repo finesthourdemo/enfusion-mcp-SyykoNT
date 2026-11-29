@@ -261,14 +261,16 @@ export function registerWbPlayTest(server: McpServer, client: WorkbenchClient): 
       let played = false;
       let ok = true;
       try {
-        if (client.state.mode !== "play") {
+        // Ask the handler first: it knows whether a game is really running
+        // (client.state.mode reports "play" when no world is open).
+        const req = layout ? { action: "show", path: layout } : { action: "menu", path: menu };
+        let r = await client.call<Record<string, unknown>>("EMCP_WB_LayoutPreview", req);
+        if (r.status === "not_ready") {
           await client.call("EMCP_WB_EditorControl", { action: "play" }, { timeout: 60_000 });
           played = true;
         }
         // the world loads asynchronously after "play": retry until the handler says ready
-        const req = layout ? { action: "show", path: layout } : { action: "menu", path: menu };
         const readyEnd = Date.now() + bootS * 1000;
-        let r = await client.call<Record<string, unknown>>("EMCP_WB_LayoutPreview", req);
         while (r.status === "not_ready" && Date.now() < readyEnd) {
           await sleep(1000);
           r = await client.call<Record<string, unknown>>("EMCP_WB_LayoutPreview", req);
