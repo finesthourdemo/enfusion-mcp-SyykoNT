@@ -131,7 +131,7 @@ export function parseScriptDiagnostics(
   let warningsFiltered = 0;
   let engineMs: number | null = null;
 
-  for (const rawLine of text.split("\n")) {
+  for (const rawLine of text.split(/\r?\n/)) {
     const endMatch = rawLine.match(RELOAD_END_RE);
     if (endMatch) engineMs = parseFloat(endMatch[1]);
 
@@ -144,7 +144,10 @@ export function parseScriptDiagnostics(
 
     let file: string | null = null;
     let line: number | null = null;
-    const loc = body.match(/^@"([^"]+?),(\d+)":\s*(.*)$/);
+    // Hot-reload format: @"file,line": msg   — validate format: file(line): warning|error: msg
+    const loc =
+      body.match(/^@"([^"]+?),(\d+)":\s*(.*)$/) ??
+      body.match(/^(\S[^(]*\.c)\((\d+)\):\s*(?:warning|error)?:?\s*(.*)$/i);
     if (loc) {
       file = loc[1];
       line = parseInt(loc[2], 10);

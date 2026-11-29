@@ -147,12 +147,43 @@ $seen = New-Object 'System.Collections.Generic.HashSet[long]'
 $deadline = (Get-Date).AddMilliseconds(__WATCH__)
 do {
   foreach ($j in [EmcpScan]::Scan('__MODE__', $seen)) { [Console]::Out.WriteLine("DLG " + $j); [Console]::Out.Flush() }
+  # LOCAL PATCH 2026-11-29: Qt message boxes (QMessageBox, e.g. "X.edds is already registered!" over the
+  # register progress window) have no Win32 child buttons, so the #32770 pass above misses them. UIA pass,
+  # harmless kinds only: single OK/Close -> click; "as Model" (ambiguous FBX) -> click. Others reported.
+  try {
+    if (-not $script:uiaLoaded) { Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes; $script:uiaLoaded = $true }
+    $A = [System.Windows.Automation.AutomationElement]
+    $wbPids = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like 'ArmaReforgerWorkbench*' } | ForEach-Object { $_.Id })
+    foreach ($wbPid in $wbPids) {
+      $pc = New-Object System.Windows.Automation.AndCondition((New-Object System.Windows.Automation.PropertyCondition($A::ProcessIdProperty, $wbPid)), (New-Object System.Windows.Automation.PropertyCondition($A::ClassNameProperty, 'QMessageBox')))
+      foreach ($box in $A::RootElement.FindAll('Descendants', $pc)) {
+        $key = [long]$box.Current.NativeWindowHandle; if ($key -eq 0) { $key = [long]$box.GetHashCode() }
+        $btnCond = New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+        $btns = @($box.FindAll('Descendants', $btnCond) | Where-Object { $_.Current.Name })
+        $labels = @($btns | ForEach-Object { $_.Current.Name -replace '&','' })
+        $txt = (@($box.FindAll('Descendants', (New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text))) | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) -join ' ')
+        $pick = $null; $kind = 'other'
+        $asModel = @($btns | Where-Object { ($_.Current.Name -replace '&','') -match '(?i)as model' })
+        if ($asModel.Count -ge 1 -and $txt -match '(?i)ambiguous') { $pick = $asModel[0]; $kind = 'fbx_model_or_anim' }
+        elseif ($btns.Count -eq 1 -and $labels[0] -match '^(?i)(ok|close|fermer)$') { $pick = $btns[0]; $kind = 'message' }
+        if ('__MODE__' -eq 'detect') { $pick = $null }
+        if (-not $pick -and $seen.Contains($key)) { continue }
+        [void]$seen.Add($key)
+        $clicked = 'null'
+        if ($pick) { try { $pick.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); $clicked = (ConvertTo-Json ([string]$pick.Current.Name)) } catch {} }
+        $o = '{"title":' + (ConvertTo-Json ([string]$box.Current.Name)) + ',"text":' + (ConvertTo-Json ([string]$txt)) + ',"buttons":' + (ConvertTo-Json -Compress @($labels)) + ',"kind":"' + $kind + '","clicked":' + $clicked + '}'
+        [Console]::Out.WriteLine("DLG " + ($o -replace '\\r?\\n',' ')); [Console]::Out.Flush()
+      }
+    }
+  } catch {}
   if ((Get-Date) -ge $deadline) { break }
   Start-Sleep -Milliseconds 500
 } while ($true)
 `;
 
 export interface DialogWatcher {
+  /** Reports seen so far, without stopping. */
+  peek(): DialogReport[];
   /** Stop scanning (after one last pass grace) and return every dialog seen. */
   stop(graceMs?: number): Promise<DialogReport[]>;
 }
@@ -195,6 +226,7 @@ export function startDialogWatcher(savePrompt: SavePromptMode, watchMs: number):
     proc.on("close", () => r());
   });
   return {
+    peek: () => reports.slice(),
     async stop(graceMs = 0): Promise<DialogReport[]> {
       if (graceMs > 0) await Promise.race([exited, new Promise((r) => setTimeout(r, graceMs))]);
       if (proc.exitCode === null) {

@@ -14,6 +14,30 @@ import {
 import { sendValidateAndReload, startAssertionDismisser } from "../utils/wb-keys.js";
 import { triggerValidateAndReload } from "../utils/wb-trigger.js";
 import { readErrorsPane, formatEditorDiagnostic } from "../utils/wb-uia.js";
+import { headlessValidate, type HeadlessResult } from "../utils/wb-headless.js";
+
+function formatHeadless(h: HeadlessResult, maxErrors: number, filterRe?: RegExp): { text: string; isError: boolean } {
+  const L: string[] = [];
+  const errs = h.report?.errors ?? [];
+  const warns = h.report?.warnings ?? [];
+  if (h.status === "ok") L.push(`## Compile SUCCESS (headless validate) — 0 error, ${h.elapsedS}s`);
+  else if (h.status === "failed") L.push(`## Compile FAILED (headless validate) — ${errs.length} error(s), exit ${h.exitCode}`);
+  else L.push(`## Headless validate ${h.status.toUpperCase()} after ${h.elapsedS}s${h.detail ? ` — ${h.detail}` : ""}`);
+  for (const d of h.dialogs ?? []) L.push(`- dialog [${d.kind}] "${d.title}": ${d.text}${d.clicked ? ` (clicked ${d.clicked})` : ""}`);
+  if (errs.length) {
+    L.push("\n### Errors");
+    for (const e of errs.slice(0, maxErrors)) L.push(`- ${formatDiagnostic(e)}`);
+    if (errs.length > maxErrors) L.push(`- …and ${errs.length - maxErrors} more`);
+  } else if (h.status === "failed") {
+    L.push("_Non-zero exit but no `SCRIPT (E)` line: open the log below._");
+  }
+  const shown = filterRe ? warns.filter((w) => filterRe.test(w.file ?? "")) : [];
+  L.push(`\n**Warnings:** ${warns.length}${filterRe ? ` (${shown.length} matching filter)` : ""}`);
+  for (const w of shown.slice(0, maxErrors)) L.push(`- ${formatDiagnostic(w)}`);
+  L.push(`\n_Second windowless Workbench (-wbModule=ScriptEditor -validate), gproj \`${h.gproj}\`. Log: \`${h.logPath}\`. ` +
+    "It compiles the files ON DISK; the open Workbench was not reloaded._");
+  return { text: L.join("\n"), isError: h.status !== "ok" };
+}
 
 const POLL_MS = 500;
 const DEFAULT_TIMEOUT_MS = 300_000;
@@ -96,16 +120,38 @@ export function registerWbCompile(server: McpServer): void {
               "it WORKS WITH THE WINDOWS SESSION LOCKED. 'keyboard' synthesises Shift+F7 and only " +
               "works unlocked. 'auto' (default) tries netapi then falls back to keyboard."
           ),
+        headless: z
+          .enum(["auto", "always", "never"])
+          .default("auto")
+          .describe(
+            "Windowless fallback: a second Workbench run with -wbModule=ScriptEditor -validate whose " +
+              "console.log gives the errors. 'auto' (default) uses it when no Workbench is running or when " +
+              "the compile failed and the Errors pane is unreadable. 'always' skips the open Workbench. ~1-3 min."
+          ),
+        gproj: z
+          .string()
+          .optional()
+          .describe("gproj for the headless run. Default: the -gproj of the running Workbench."),
       },
     },
-    async ({ timeoutMs, warningPathFilter, maxErrors, autoDismissAssertions, savePrompt, discardSavePrompt, trigger }) => {
+    async ({ timeoutMs, warningPathFilter, maxErrors, autoDismissAssertions, savePrompt, discardSavePrompt, trigger, headless, gproj }) => {
       const saveMode = discardSavePrompt === undefined ? savePrompt : discardSavePrompt ? "discard" : "leave";
       const fail = (text: string) => ({
         content: [{ type: "text" as const, text }],
         isError: true,
       });
 
+      let filterRe0: RegExp | undefined;
+      try { filterRe0 = warningPathFilter ? new RegExp(warningPathFilter, "i") : undefined; } catch { /* reported below */ }
+      const runHeadless = async () => {
+        const h = await headlessValidate({ gproj, timeoutMs });
+        const f = formatHeadless(h, maxErrors, filterRe0);
+        return { content: [{ type: "text" as const, text: f.text }], isError: f.isError };
+      };
+      if (headless === "always") return runHeadless();
+
       const logDir = findActiveLogDir();
+      if (!logDir && headless === "auto" && gproj) return runHeadless();
       if (!logDir) {
         return fail(
           `**wb_compile failed** — no \`logs_*\` folder under \`${WB_LOGS_DIR}\`. Is the Workbench running?`
@@ -223,6 +269,13 @@ export function registerWbCompile(server: McpServer): void {
 
       if (pane.status !== "ok") {
         // Fall back to the log-only view.
+        if ((noStart || !done) && headless === "auto") {
+          const r = await runHeadless();
+          r.content[0].text =
+            `_Errors pane unreadable (\`${pane.status}\`) and no completed reload after ${elapsed}s — ran headless validate._\n\n` +
+            r.content[0].text;
+          return r;
+        }
         if (noStart) {
           return fail(
             `## Compile FAILED (probably) — no reload after ${elapsed}s\n\n` +

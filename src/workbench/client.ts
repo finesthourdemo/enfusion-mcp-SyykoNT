@@ -221,6 +221,20 @@ export class WorkbenchClient {
   }
 
   /**
+   * LOCAL PATCH: resolve an "unknown" mode before a tool's edit/play guard runs,
+   * without ever launching Workbench. Fixes tools refusing with "mode is unknown"
+   * right after an MCP reconnect.
+   */
+  async ensureModeKnown(): Promise<void> {
+    if (this._state.mode !== "unknown") return;
+    try {
+      await this.call("EMCP_WB_GetState", {}, { timeout: 5000, skipAutoLaunch: true });
+    } catch {
+      /* not reachable: the tool reports it */
+    }
+  }
+
+  /**
    * Explicitly refresh cached state by calling EMCP_WB_GetState.
    */
   async refreshState(): Promise<WorkbenchState> {

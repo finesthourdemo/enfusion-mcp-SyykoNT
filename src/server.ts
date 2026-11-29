@@ -36,6 +36,8 @@ import { registerWbReadProps } from "./tools/wb-read-props.js";
 import { registerWbTerrain } from "./tools/wb-terrain.js";
 import { registerWbLayers } from "./tools/wb-layers.js";
 import { registerWbResources } from "./tools/wb-resources.js";
+import { registerWbTextureImport } from "./tools/wb-texture-import.js";
+import { registerWbPlayTest } from "./tools/wb-play-test.js";
 import { registerWbPrefabs } from "./tools/wb-prefabs.js";
 import { registerWbClipboard } from "./tools/wb-clipboard.js";
 import { registerWbScriptEditor } from "./tools/wb-script-editor.js";
@@ -86,6 +88,14 @@ export function registerTools(server: McpServer, config: Config): void {
     config.workbenchPort,
     config
   );
+  // LOCAL PATCH: every wb_* tool first resolves an unknown edit/play mode (no auto-launch).
+  {
+    const orig = server.registerTool.bind(server) as (...a: unknown[]) => unknown;
+    (server as unknown as { registerTool: unknown }).registerTool = (name: string, def: unknown, handler: (...a: unknown[]) => unknown) =>
+      orig(name, def, name.startsWith("wb_") && name !== "wb_launch"
+        ? async (...a: unknown[]) => { await wbClient.ensureModeKnown(); return handler(...a); }
+        : handler);
+  }
   registerWbLaunch(server, config, wbClient);
   registerWbPublish(server, config);
   registerWbConnect(server, wbClient);
@@ -101,6 +111,8 @@ export function registerTools(server: McpServer, config: Config): void {
   registerWbTerrain(server, wbClient);
   registerWbLayers(server, wbClient);
   registerWbResources(server, wbClient);
+  registerWbTextureImport(server, wbClient);
+  registerWbPlayTest(server, wbClient);
   registerWbPrefabs(server, wbClient);
   registerWbClipboard(server, wbClient);
   registerWbScriptEditor(server, wbClient);
