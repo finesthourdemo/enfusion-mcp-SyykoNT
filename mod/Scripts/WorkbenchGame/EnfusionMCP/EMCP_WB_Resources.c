@@ -103,9 +103,9 @@ class EMCP_WB_Resources : NetApiHandler
 			else
 				resp.message = "RegisterResourceFile returned false for: " + req.path;
 		}
-		else if (req.action == "rebuild")
+		else if (req.action == "rebuild" || req.action == "reimport")
 		{
-			resMgr.RebuildResourceFile(req.path, "", false);
+			resMgr.RebuildResourceFile(req.path, "PC", false); // "" rebuilds nothing (xob kept old .meta import settings)
 			resp.status = "ok";
 			resp.message = "Rebuild initiated for: " + req.path;
 		}
