@@ -36,6 +36,25 @@ export async function runningWorkbenchGproj(): Promise<string | null> {
   return (await runningWorkbench()).gproj;
 }
 
+/** -gproj of every running (non-headless) Workbench. */
+export function runningWorkbenchGprojs(): Promise<string[]> {
+  const ps =
+    "Get-CimInstance Win32_Process -Filter \"Name like 'ArmaReforgerWorkbench%'\" | " +
+    "Select-Object -ExpandProperty CommandLine";
+  return new Promise((res) => {
+    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { timeout: 15_000 }, (err, out) => {
+      if (err) return res([]);
+      const list: string[] = [];
+      for (const line of String(out).split(/\r?\n/)) {
+        if (/-validate\b/.test(line)) continue;
+        const m = line.match(/-gproj\s+(?:"([^"]+)"|(\S+))/i);
+        if (m) list.push(m[1] ?? m[2]);
+      }
+      res(list);
+    });
+  });
+}
+
 /** exe path and -gproj of a running (non-headless) Workbench. */
 export function runningWorkbench(): Promise<{ exe: string | null; gproj: string | null }> {
   const ps =

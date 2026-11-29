@@ -11,7 +11,7 @@
 
 import { Socket } from "node:net";
 import { existsSync, mkdirSync, copyFileSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { runningWorkbench } from "../utils/wb-headless.js";
+import { runningWorkbench, runningWorkbenchGprojs } from "../utils/wb-headless.js";
 import { join, resolve, dirname } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -93,12 +93,14 @@ export class WorkbenchError extends Error {
 /** Port written by wb-launch.ps1 next to the running Workbench's -gproj, if any. */
 async function discoverLaunchedPort(): Promise<number | null> {
   try {
-    const { gproj } = await runningWorkbench();
-    if (!gproj) return null;
-    const f = join(dirname(resolve(gproj)), ".wb-port");
-    if (!existsSync(f)) return null;
-    const n = parseInt(readFileSync(f, "utf8").trim(), 10);
-    return Number.isFinite(n) && n > 0 ? n : null;
+    // Several Workbenches may run (one per project): take the first whose gproj has a .wb-port.
+    for (const gproj of await runningWorkbenchGprojs()) {
+      const f = join(dirname(resolve(gproj)), ".wb-port");
+      if (!existsSync(f)) continue;
+      const n = parseInt(readFileSync(f, "utf8").trim(), 10);
+      if (Number.isFinite(n) && n > 0) return n;
+    }
+    return null;
   } catch { return null; }
 }
 
@@ -139,7 +141,7 @@ export class WorkbenchClient {
         // never auto-launch: the launched Workbench would take the registry port (5775), not ours.
         // LOCAL PATCH (wb-launch port): a Workbench started by wb-launch.ps1 listens on the port
         // it wrote to <gproj dir>/.wb-port, never 5775. Follow it once, then retry.
-        if (err.code === "CONNECTION_REFUSED" && !options.skipAutoLaunch) {
+        if (err.code === "CONNECTION_REFUSED") {
           const p = await discoverLaunchedPort();
           if (p && p !== this.port) {
             logger.info(`Workbench not on ${this.port}; switching to launched port ${p}`);
@@ -819,7 +821,31 @@ export class WorkbenchClient {
   /**
    * Raw TCP call — no auto-launch, no retry.
    */
-  private rawCall<T = Record<string, unknown>>(
+  private portProbed = false;
+
+  // LOCAL PATCH (wb-launch port): on the first call, follow a per-project .wb-port of any running
+  // Workbench so pings and connection checks (which skip call()'s retry) hit the right port too.
+  private async rawCall<T = Record<string, unknown>>(
+    apiFunc: string,
+    params: Record<string, unknown> = {},
+    options: WorkbenchCallOptions = {}
+  ): Promise<T> {
+    if (!this.portProbed && this.port === 5775) {
+      this.portProbed = true;
+      try {
+        return await this.rawCallInner<T>(apiFunc, params, options);
+      } catch (err) {
+        if (!(err instanceof WorkbenchError) || err.code !== "CONNECTION_REFUSED") throw err;
+        const p = await discoverLaunchedPort();
+        if (!p || p === this.port) throw err;
+        logger.info(`Workbench not on ${this.port}; switching to launched port ${p}`);
+        this.port = p;
+      }
+    }
+    return this.rawCallInner<T>(apiFunc, params, options);
+  }
+
+  private rawCallInner<T = Record<string, unknown>>(
     apiFunc: string,
     params: Record<string, unknown> = {},
     options: WorkbenchCallOptions = {}
