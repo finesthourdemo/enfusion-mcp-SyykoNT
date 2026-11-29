@@ -42,3 +42,14 @@ export function requirePlayMode(client: WorkbenchClient, toolAction: string): st
   }
   return null;
 }
+
+/**
+ * Like requireEditMode, but re-reads the live state before refusing.
+ * The cached mode can be stale (e.g. "play" left over while Workbench is
+ * actually in edit / prefab edit mode), which wrongly blocked mutating tools.
+ */
+export async function requireEditModeFresh(client: WorkbenchClient, toolAction: string): Promise<string | null> {
+  if (client.state.mode === "edit") return null;
+  await client.refreshState();
+  return requireEditMode(client, toolAction);
+}

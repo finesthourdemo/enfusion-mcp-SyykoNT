@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { WorkbenchClient } from "../workbench/client.js";
 import { withDialogDismissal, dismissDialogs, formatDialogReports } from "../utils/wb-dialogs.js";
-import { formatConnectionStatus, requireEditMode, requirePlayMode } from "../workbench/status.js";
+import { formatConnectionStatus, requireEditMode, requireEditModeFresh, requirePlayMode } from "../workbench/status.js";
 
 export function registerWbEditorTools(server: McpServer, client: WorkbenchClient): void {
   // wb_play — Switch to game mode (Play in Editor)
@@ -23,7 +23,7 @@ export function registerWbEditorTools(server: McpServer, client: WorkbenchClient
       },
     },
     async ({ debugMode, fullScreen }) => {
-      const modeErr = requireEditMode(client, "start play mode");
+      const modeErr = await requireEditModeFresh(client, "start play mode");
       if (modeErr) {
         return { content: [{ type: "text" as const, text: modeErr + formatConnectionStatus(client) }] };
       }
@@ -107,7 +107,7 @@ export function registerWbEditorTools(server: McpServer, client: WorkbenchClient
     },
     async ({ path, savePrompt }) => {
       let dlg = "";
-      const modeErr = requireEditMode(client, "save");
+      const modeErr = await requireEditModeFresh(client, "save");
       if (modeErr) {
         return { content: [{ type: "text" as const, text: modeErr + formatConnectionStatus(client) }] };
       }

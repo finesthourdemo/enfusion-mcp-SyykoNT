@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { WorkbenchClient } from "../workbench/client.js";
-import { formatConnectionStatus, requireEditMode } from "../workbench/status.js";
+import { formatConnectionStatus, requireEditMode, requireEditModeFresh } from "../workbench/status.js";
 
 // Menu paths that are known-safe for read-only or non-destructive use
 const BLOCKED_MENU_PREFIXES = [
@@ -42,7 +42,7 @@ export function registerWbExecuteAction(server: McpServer, client: WorkbenchClie
         }
 
         // Mutating actions require edit mode
-        const modeErr = requireEditMode(client, `execute menu action "${menuPath}"`);
+        const modeErr = await requireEditModeFresh(client, `execute menu action "${menuPath}"`);
         if (modeErr) {
           return { content: [{ type: "text" as const, text: modeErr + formatConnectionStatus(client) }] };
         }
