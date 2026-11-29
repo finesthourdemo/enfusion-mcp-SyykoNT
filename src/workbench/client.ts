@@ -10,7 +10,8 @@
  */
 
 import { Socket } from "node:net";
-import { existsSync, mkdirSync, copyFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, copyFileSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { runningWorkbench } from "../utils/wb-headless.js";
 import { join, resolve, dirname } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -89,6 +90,18 @@ export class WorkbenchError extends Error {
   }
 }
 
+/** Port written by wb-launch.ps1 next to the running Workbench's -gproj, if any. */
+async function discoverLaunchedPort(): Promise<number | null> {
+  try {
+    const { gproj } = await runningWorkbench();
+    if (!gproj) return null;
+    const f = join(dirname(resolve(gproj)), ".wb-port");
+    if (!existsSync(f)) return null;
+    const n = parseInt(readFileSync(f, "utf8").trim(), 10);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  } catch { return null; }
+}
+
 export class WorkbenchClient {
   private launchPromise: Promise<void> | null = null;
   private _state: WorkbenchState = { connected: false, mode: "unknown", lastUpdated: 0 };
@@ -100,7 +113,7 @@ export class WorkbenchClient {
 
   constructor(
     private readonly host: string,
-    public readonly port: number,
+    public port: number,
     private readonly config?: Config,
     private readonly clientId: string = DEFAULT_CLIENT_ID
   ) {}
@@ -124,6 +137,16 @@ export class WorkbenchClient {
         // LOCAL PATCH (wb-launch): a blocking modal (Missing Addon, crash reporter, error box) is the
         // usual reason for refused / timed-out calls: report it. And a per-project port (!= 5775) must
         // never auto-launch: the launched Workbench would take the registry port (5775), not ours.
+        // LOCAL PATCH (wb-launch port): a Workbench started by wb-launch.ps1 listens on the port
+        // it wrote to <gproj dir>/.wb-port, never 5775. Follow it once, then retry.
+        if (err.code === "CONNECTION_REFUSED" && !options.skipAutoLaunch) {
+          const p = await discoverLaunchedPort();
+          if (p && p !== this.port) {
+            logger.info(`Workbench not on ${this.port}; switching to launched port ${p}`);
+            this.port = p;
+            return this.call<T>(apiFunc, params, options);
+          }
+        }
         if (err.code === "CONNECTION_REFUSED" || err.code === "TIMEOUT") {
           const dlg = await describeBlockingDialogs();
           if (dlg || this.port !== 5775) {
